@@ -1,3 +1,67 @@
+from datetime import date
+
+import streamlit as st
+from postgrest.exceptions import APIError
+from supabase import create_client
+
+st.set_page_config(page_title="MatchLove", page_icon="💗")
+st.title("💗 MatchLove")
+
+# Cada visitante tiene su propia conexión y su propia sesión.
+if "supabase" not in st.session_state:
+    st.session_state.supabase = create_client(
+        st.secrets["SUPABASE_URL"],
+        st.secrets["SUPABASE_KEY"],
+    )
+
+db = st.session_state.supabase
+sesion = db.auth.get_session()
+
+if sesion is None:
+    opcion = st.radio(
+        "Mi cuenta",
+        ["Iniciar sesión", "Crear cuenta"],
+        horizontal=True,
+    )
+
+    with st.form("acceso", clear_on_submit=True):
+        correo = st.text_input("Correo electrónico")
+        clave = st.text_input("Contraseña", type="password")
+        enviar = st.form_submit_button(opcion)
+
+    if enviar:
+        if not correo.strip() or not clave:
+            st.warning("Escribe tu correo y tu contraseña.")
+        elif opcion == "Crear cuenta" and len(clave) < 8:
+            st.warning("Elige una contraseña de al menos 8 caracteres.")
+        else:
+            credenciales = {"email": correo.strip(), "password": clave}
+            try:
+                if opcion == "Crear cuenta":
+                    acceso = db.auth.sign_up(credenciales)
+                else:
+                    acceso = db.auth.sign_in_with_password(credenciales)
+            except Exception:
+                if opcion == "Crear cuenta":
+                    st.error(
+                        "No se pudo crear la cuenta. Si ya te registraste, "
+                        "elige Iniciar sesión."
+                    )
+                else:
+                    st.error("No se pudo iniciar sesión. Revisa tu correo y contraseña.")
+            else:
+                if acceso.session:
+                    st.rerun()
+                else:
+                    st.info("Revisa tu correo para confirmar la cuenta antes de entrar.")
+
+else:
+    st.write("Sesión iniciada con", sesion.user.email)
+
+    if st.button("Cerrar sesión"):
+        db.auth.sign_out()
+        st.session_state.pop("perfil_guardado", None)
+        st.rerun()
 
     if not st.session_state.get("perfil_guardado"):
         with st.expander("Crear mi perfil de MatchLove"):
