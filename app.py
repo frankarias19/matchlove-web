@@ -165,6 +165,13 @@ def estadisticas():
         der.bar_chart(tabla.head(10), x="Apodo", y="Total", color="#dc527c", horizontal=True, sort=False)
 
 
+def cumple_18(nacimiento, hoy):
+    if nacimiento is None:
+        return False
+    edad = hoy.year - nacimiento.year - ((hoy.month, hoy.day) < (nacimiento.month, nacimiento.day))
+    return edad >= 18
+
+
 def acceso():
     st.title("🔑 Mi cuenta")
     opcion = st.radio(
@@ -176,17 +183,29 @@ def acceso():
     with st.form("acceso", clear_on_submit=True):
         correo = st.text_input("Correo electrónico")
         clave = st.text_input("Contraseña", type="password")
+        if opcion == "Crear cuenta":
+            hoy_peru = datetime.now(timezone(timedelta(hours=-5))).date()
+            nacimiento = st.date_input(
+                "Fecha de nacimiento (debes tener 18 años cumplidos)",
+                value=None, min_value=date(1900, 1, 1), max_value=hoy_peru,
+                format="DD/MM/YYYY",
+            )
         enviar = st.form_submit_button(opcion)
 
     if enviar:
         if not correo.strip() or not clave:
             st.warning("Escribe tu correo y tu contraseña.")
+        elif opcion == "Crear cuenta" and nacimiento is None:
+            st.warning("Ingresa tu fecha de nacimiento.")
+        elif opcion == "Crear cuenta" and not cumple_18(nacimiento, hoy_peru):
+            st.warning("Debes tener al menos 18 años para crear una cuenta en MatchLove.")
         elif opcion == "Crear cuenta" and len(clave) < 8:
             st.warning("Elige una contraseña de al menos 8 caracteres.")
         else:
             credenciales = {"email": correo.strip(), "password": clave}
             try:
                 if opcion == "Crear cuenta":
+                    credenciales["options"] = {"data": {"ml_nacimiento": nacimiento.isoformat()}}
                     acceso = db.auth.sign_up(credenciales)
                 else:
                     acceso = db.auth.sign_in_with_password(credenciales)
@@ -354,7 +373,8 @@ def mostrar_app():
         if permisos.get("matchlove_moderador") is True:
             secciones.append("🛡️ Moderación")
         if permisos.get("matchlove_admin") is True:
-            secciones.extend(["👥 Administración","📊 Reportes del sistema"])
+            secciones.append("👥 Administración")
+        secciones.append("📊 Reportes del sistema")
     else:
         secciones.append("🔑 Mi cuenta")
 
