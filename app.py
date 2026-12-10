@@ -348,7 +348,32 @@ def citas():
                                     st.rerun()
 
 
+def buzon():
+    st.title("📬 Buzón de sugerencias")
+    with st.form("enviar_sugerencia", clear_on_submit=True):
+        mensaje = st.text_area("¿Qué mejorarías en MatchLove?", max_chars=1000)
+        enviar = st.form_submit_button("Enviar sugerencia")
+    if enviar:
+        if not mensaje.strip():
+            st.warning("Escribe una sugerencia.")
+        else:
+            try:
+                db.table("sugerencias").insert({"mensaje": mensaje.strip()}, returning="minimal").execute()
+            except APIError as error:
+                st.error(f"No se pudo enviar la sugerencia ({error.code}).")
+            else:
+                st.success("Sugerencia enviada. Gracias por compartir tu idea.")
+
+
 def administrar():
+    with st.expander("Sugerencias recibidas"):
+        if st.button("Ver sugerencias"):
+            filas = db.table("sugerencias").select("creado_en,mensaje").order("creado_en", desc=True).execute().data
+            if filas:
+                st.dataframe(filas, hide_index=True)
+            else:
+                st.info("Todavía no hay sugerencias.")
+
     with st.expander("Panel administrador", expanded=True):
         if st.button("Ver usuarios registrados"):
             try:
@@ -368,7 +393,7 @@ def mostrar_app():
     if sesion:
         fichas = db.rpc("ml_mi_ficha").execute().data
         perfil = fichas[0] if fichas else {}
-        secciones.extend(["🎨 Mi perfil", "🗓️ Citas", "🚩 Reportar usuario"])
+        secciones.extend(["🎨 Mi perfil", "🗓️ Citas", "🚩 Reportar usuario", "📬 Buzón de sugerencias"])
         permisos = sesion.user.app_metadata
         if permisos.get("matchlove_moderador") is True:
             secciones.append("🛡️ Moderación")
@@ -405,6 +430,8 @@ def mostrar_app():
             citas()
         else:
             st.info("Completa Mi perfil para solicitar una cita.")
+    elif pagina == "📬 Buzón de sugerencias":
+        buzon()
     elif pagina == "🚩 Reportar usuario":
         reportar()
     elif pagina == "🛡️ Moderación":
