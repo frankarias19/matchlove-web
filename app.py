@@ -1,5 +1,6 @@
 from datetime import date, datetime, timedelta, timezone
 import unicodedata
+from html import escape
 
 import pandas as pd
 import streamlit as st
@@ -44,10 +45,70 @@ def filtrar(perfiles, texto, elegidos):
             and (not elegidos or set(elegidos).intersection(temas_del_perfil(p)))]
 
 
+COLORES = {"Rosa": "#ad3569", "Coral": "#af4935", "Lavanda": "#7558a5",
+           "Océano": "#226d95", "Bosque": "#347255"}
+PORTADAS = {
+    "Aurora": "radial-gradient(ellipse at 90% 0%, #ffffff69, transparent 48%)",
+    "Órbitas": "repeating-radial-gradient(circle at 85% 115%, transparent 0 18px, #ffffff38 19px 21px, transparent 22px 30px)",
+    "Ondas": "repeating-linear-gradient(135deg, transparent 0 16px, #ffffff26 16px 21px, transparent 21px 38px)",
+    "Minimalista": "linear-gradient(105deg, transparent 70%, #ffffff22 70%)",
+}
+
+
+def dibujar_portada(perfil, color, portada):
+    fondo = COLORES.get(color, COLORES["Rosa"])
+    motivo = PORTADAS.get(portada, PORTADAS["Aurora"])
+    apodo = escape(perfil["nickname"])
+    icono = escape(perfil["avatar"])
+    st.markdown(
+        f'<div style="padding:1.4rem;border-radius:14px;color:white;background-color:{fondo};'
+        f'background-image:{motivo};overflow-wrap:anywhere">'
+        f'<span style="background:#211b29cc;padding:.25em .55em;border-radius:8px;'
+        f'font-size:1.35rem;font-weight:700">{icono} {apodo}</span></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def personalizar_estilo(perfil):
+    estilo = (db.table("usuarios").select("color_perfil,portada")
+              .eq("nickname", perfil["nickname"]).single().execute().data)
+    st.subheader("Estilo de perfil")
+    izquierda, derecha = st.columns(2)
+    color = izquierda.selectbox("Color del perfil", list(COLORES),
+                                index=list(COLORES).index(estilo["color_perfil"]))
+    portada = derecha.selectbox("Diseño de portada", list(PORTADAS),
+                                index=list(PORTADAS).index(estilo["portada"]))
+    st.caption("Vista previa")
+    dibujar_portada(perfil, color, portada)
+    if st.button("Guardar estilo"):
+        db.rpc("ml_guardar_estilo", {"p_color": color, "p_portada": portada}).execute()
+        st.success("Tu portada ya aparece en Descubrir.")
+
+
+def abrir_pendientes():
+    st.session_state.abrir_avisos = True
+
+
+@st.fragment(run_every="30s")
+def notificaciones():
+    try:
+        total = db.rpc("ml_invitaciones_pendientes").execute().data
+    except APIError:
+        st.caption("No se pudo actualizar el contador de invitaciones.")
+        return
+    etiqueta = f"🔔 Notificaciones ({total})"
+    if total:
+        if st.button(etiqueta, help="Abrir invitaciones pendientes"):
+            abrir_pendientes()
+            st.rerun()
+    else:
+        st.caption(etiqueta)
+
+
 def catalogo():
     encontrados = []
     while True:
-        pagina = (db.table("usuarios").select("nickname,gustos,avatar,biografia,intereses")
+        pagina = (db.table("usuarios").select("nickname,gustos,avatar,biografia,intereses,color_perfil,portada")
                   .order("nickname").range(len(encontrados), len(encontrados) + 199).execute().data)
         encontrados.extend(pagina)
         if len(pagina) < 200:
@@ -55,7 +116,7 @@ def catalogo():
 
 
 def editar(perfil):
-    st.title("🎨 Mi perfil")
+    st.subheader("Datos del perfil")
     with st.form("personalizar"):
         izq, der = st.columns(2)
         nombre = izq.text_input("Nombre privado", value=perfil.get("nombre", ""))
@@ -115,7 +176,7 @@ def descubrir(perfil):
             columnas = st.columns(2)
         nick = usuario["nickname"]
         with columnas[indice%2].container(border=True):
-            st.subheader(f"{usuario['avatar']}  {nick}")
+            dibujar_portada(usuario, usuario["color_perfil"], usuario["portada"])
             etiquetas = temas_del_perfil(usuario)
             if etiquetas:
                 st.caption("  ·  ".join(etiquetas))
@@ -318,8 +379,12 @@ def citas():
         st.error(f"No se pudieron consultar tus citas. Código: {error.code}")
     else:
         with st.expander("Ver mis citas", expanded=True):
+            pendientes = st.checkbox("Solo invitaciones recibidas pendientes", key="solo_pendientes")
+            if pendientes:
+                citas = [c for c in citas if c["recibida"] and c["estado"] == "Pendiente"
+                         and datetime.fromisoformat(c["inicio"]) > ahora]
             if not citas:
-                st.info("Aún no tienes citas.")
+                st.info("No tienes invitaciones pendientes." if pendientes else "Aún no tienes citas.")
             for cita in citas:
                 inicio = datetime.fromisoformat(cita["inicio"]).astimezone(hora_peru)
                 with st.container(border=True):
@@ -406,7 +471,13 @@ def mostrar_app():
     st.sidebar.title("💗 MatchLove")
     if perfil:
         st.sidebar.write(f"{perfil['avatar']}  {perfil['nickname']}")
+    if st.session_state.pop("abrir_avisos", False) and perfil:
+        st.session_state.menu = "🗓️ Citas"
+        st.session_state.solo_pendientes = True
     pagina = st.sidebar.radio("Menú principal", secciones, key="menu")
+    if perfil:
+        with st.sidebar:
+            notificaciones()
     if sesion and st.sidebar.button("Cerrar sesión"):
         db.auth.sign_out()
         for clave in list(st.session_state):
@@ -424,6 +495,9 @@ def mostrar_app():
     elif pagina == "🔑 Mi cuenta":
         acceso()
     elif pagina == "🎨 Mi perfil":
+        st.title("🎨 Mi perfil")
+        if perfil:
+            personalizar_estilo(perfil)
         editar(perfil)
     elif pagina == "🗓️ Citas":
         if perfil:
@@ -446,4 +520,4 @@ try:
     mostrar_app()
 except APIError as error:
     st.error(f"No se pudo completar la operación en Supabase ({error.code}). "
-             "Comprueba que se ejecutó el archivo 07 en el proyecto MatchLove.")
+             "Comprueba las actualizaciones SQL del proyecto MatchLove, incluida la 10.")
